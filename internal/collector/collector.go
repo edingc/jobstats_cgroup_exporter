@@ -198,9 +198,9 @@ func (e *Exporter) emitMetrics(ch chan<- prometheus.Metric, metrics []CgroupMetr
 			ch <- prometheus.MustNewConstMetric(e.uid, prometheus.GaugeValue, uid, m.jobid, m.username)
 			ch <- prometheus.MustNewConstMetric(e.info, prometheus.GaugeValue, 1, m.name, m.username, m.uid, m.jobid)
 		}
-		ch <- prometheus.MustNewConstMetric(e.cpuUser, prometheus.GaugeValue, m.cpuUser, m.name, m.jobid, m.step, m.task)
-		ch <- prometheus.MustNewConstMetric(e.cpuSystem, prometheus.GaugeValue, m.cpuSystem, m.name, m.jobid, m.step, m.task)
-		ch <- prometheus.MustNewConstMetric(e.cpuTotal, prometheus.GaugeValue, m.cpuTotal, m.name, m.jobid, m.step, m.task)
+		ch <- prometheus.MustNewConstMetric(e.cpuUser, prometheus.CounterValue, m.cpuUser, m.name, m.jobid, m.step, m.task)
+		ch <- prometheus.MustNewConstMetric(e.cpuSystem, prometheus.CounterValue, m.cpuSystem, m.name, m.jobid, m.step, m.task)
+		ch <- prometheus.MustNewConstMetric(e.cpuTotal, prometheus.CounterValue, m.cpuTotal, m.name, m.jobid, m.step, m.task)
 		ch <- prometheus.MustNewConstMetric(e.cpus, prometheus.GaugeValue, float64(m.cpus), m.name, m.jobid, m.step, m.task)
 
 		// cpu_list will only be populated for parent cgroup
