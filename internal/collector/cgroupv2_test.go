@@ -14,11 +14,13 @@
 package collector
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -186,5 +188,89 @@ func TestSliceContains(t *testing.T) {
 	ints := []int{1, 2, 3}
 	if !sliceContains(ints, 3) {
 		t.Error("expected sliceContains to find 3")
+	}
+}
+
+func TestParsePressureData(t *testing.T) {
+	got, err := parsePressureData("some avg10=1.50 avg60=2.00 avg300=3.25 total=2500000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PressureMetric{
+		{Type: "some", Avg10: 1.5, Avg60: 2, Avg300: 3.25, Total: 2.5},
+		{Type: "full"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if _, err := parsePressureData("some avg10=abc"); err == nil {
+		t.Error("expected error for invalid value")
+	}
+}
+
+// fakeProc creates a minimal /proc/<pid> entry with an exe symlink and, when
+// uid >= 0, a status file.
+func fakeProc(t *testing.T, root string, pid int, exe string, uid int) {
+	t.Helper()
+	dir := filepath.Join(root, strconv.Itoa(pid))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, filepath.Join(dir, "exe")); err != nil {
+		t.Fatal(err)
+	}
+	if uid < 0 {
+		return
+	}
+	status := fmt.Sprintf("Name:\tproc\nPid:\t%d\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\n", pid, uid, uid, uid, uid, uid, uid, uid, uid)
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func getInfov2WithProcs(t *testing.T, setup func(root string), pids []int) CgroupMetric {
+	t.Helper()
+	root := t.TempDir()
+	setup(root)
+	old := *ProcRoot
+	*ProcRoot = root
+	t.Cleanup(func() { *ProcRoot = old })
+	metric := CgroupMetric{}
+	getInfov2("/system.slice/slurmstepd.scope/job_4", pids, &metric, testLogger())
+	return metric
+}
+
+func TestGetInfov2SLURMAdoptedSSH(t *testing.T) {
+	// slurmstepd, root owned sshd adopted by pam_slurm_adopt, then the user's shell
+	metric := getInfov2WithProcs(t, func(root string) {
+		fakeProc(t, root, 100, "/usr/sbin/slurmstepd", 0)
+		fakeProc(t, root, 101, "/usr/sbin/sshd", 0)
+		fakeProc(t, root, 102, "/bin/bash", 20821)
+	}, []int{100, 101, 102})
+	if metric.jobid != "4" {
+		t.Errorf("jobid = %q, want 4", metric.jobid)
+	}
+	if metric.uid != "20821" {
+		t.Errorf("uid = %q, want 20821", metric.uid)
+	}
+}
+
+func TestGetInfov2SLURMRootOnly(t *testing.T) {
+	// No user process, so the first non-slurm process (root) is used.
+	metric := getInfov2WithProcs(t, func(root string) {
+		fakeProc(t, root, 100, "/usr/sbin/slurmstepd", 0)
+		fakeProc(t, root, 101, "/usr/sbin/sshd", 0)
+	}, []int{100, 101})
+	if metric.uid != "0" {
+		t.Errorf("uid = %q, want 0", metric.uid)
+	}
+}
+
+func TestGetInfov2SLURMNoStatus(t *testing.T) {
+	metric := getInfov2WithProcs(t, func(root string) {
+		fakeProc(t, root, 100, "/bin/bash", -1)
+	}, []int{100})
+	if metric.uid != "" {
+		t.Errorf("uid = %q, want empty", metric.uid)
 	}
 }

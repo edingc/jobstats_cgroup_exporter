@@ -49,7 +49,8 @@ func getInfov2(name string, pids []int, metric *CgroupMetric, logger *slog.Logge
 			logger.Error("Unable to get procfs", "root", *ProcRoot, "err", err)
 			return
 		}
-		var proc procfs.Proc
+		var proc, candidate procfs.Proc
+		found := false
 		for _, pid := range pids {
 			proc, err = procFS.Proc(pid)
 			if err != nil {
@@ -61,9 +62,28 @@ func getInfov2(name string, pids []int, metric *CgroupMetric, logger *slog.Logge
 				logger.Error("Unable to read process executable", "pid", pid, "err", err)
 				return
 			}
-			if filepath.Base(exec) != "sleep" && filepath.Base(exec) != "slurmstepd" {
+			if filepath.Base(exec) == "sleep" || filepath.Base(exec) == "slurmstepd" {
+				continue
+			}
+			status, err := proc.NewStatus()
+			if err != nil {
+				logger.Error("Unable to get proc status for PID", "pid", proc.PID, "err", err)
+				return
+			}
+			if !found {
+				candidate = proc
+				found = true
+			}
+			// Prefer a process not owned by root, such as the user's shell in
+			// an SSH session adopted by pam_slurm_adopt, where a root owned
+			// sshd process comes first.
+			if status.UIDs[1] != 0 {
+				candidate = proc
 				break
 			}
+		}
+		if found {
+			proc = candidate
 		}
 		procStat, err := proc.NewStatus()
 		if err != nil {
@@ -81,6 +101,62 @@ func getInfov2(name string, pids []int, metric *CgroupMetric, logger *slog.Logge
 		metric.username = user.Username
 		return
 	}
+}
+
+// parsePressureData parses the contents of a cgroup v2 *.pressure file, e.g.
+// "some avg10=0.00 avg60=0.00 avg300=0.00 total=0". Total is converted from
+// microseconds to seconds.
+func parsePressureData(content string) ([]PressureMetric, error) {
+	var metrics []PressureMetric
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for scanner.Scan() {
+		parts := strings.Fields(scanner.Text())
+		if len(parts) < 2 {
+			continue
+		}
+		metric := PressureMetric{Type: parts[0]}
+		for _, field := range parts[1:] {
+			key, raw, ok := strings.Cut(field, "=")
+			if !ok {
+				continue
+			}
+			val, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return nil, fmt.Errorf("invalid pressure value %q: %w", raw, err)
+			}
+			switch key {
+			case "avg10":
+				metric.Avg10 = val
+			case "avg60":
+				metric.Avg60 = val
+			case "avg300":
+				metric.Avg300 = val
+			case "total":
+				metric.Total = val / 1000000.0
+			}
+		}
+		metrics = append(metrics, metric)
+	}
+	return metrics, scanner.Err()
+}
+
+// getPressurev2 reads a PSI file. A missing file (PSI disabled or unsupported
+// by the kernel/controller) is not an error.
+func getPressurev2(path string, logger *slog.Logger) ([]PressureMetric, error) {
+	if !fileExists(path) {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		logger.Error("Error reading pressure file", "path", path, "err", err)
+		return nil, err
+	}
+	metrics, err := parsePressureData(string(data))
+	if err != nil {
+		logger.Error("Error parsing pressure data", "path", path, "err", err)
+		return nil, err
+	}
+	return metrics, nil
 }
 
 func getNamev2(pidPath string, path string, logger *slog.Logger) []string {
@@ -203,6 +279,18 @@ func (e *Exporter) getMetricsv2(name string, pids []int, opts cgroup2.InitOpts) 
 	if cpus, err := getCPUs(cpusPath, e.logger); err == nil {
 		metric.cpus = len(cpus)
 		metric.cpu_list = strings.Join(cpus, ",")
+	}
+	// PSI metrics; failures are logged and flagged but don't discard other metrics.
+	cgPath := filepath.Join(*CgroupRoot, name)
+	var perr error
+	if metric.cpuPressure, perr = getPressurev2(filepath.Join(cgPath, "cpu.pressure"), e.logger); perr != nil {
+		metric.err = true
+	}
+	if metric.memPressure, perr = getPressurev2(filepath.Join(cgPath, "memory.pressure"), e.logger); perr != nil {
+		metric.err = true
+	}
+	if metric.ioPressure, perr = getPressurev2(filepath.Join(cgPath, "io.pressure"), e.logger); perr != nil {
+		metric.err = true
 	}
 	getInfov2(name, pids, &metric, e.logger)
 	return metric, nil
