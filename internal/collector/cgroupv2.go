@@ -83,6 +83,62 @@ func getInfov2(name string, pids []int, metric *CgroupMetric, logger *slog.Logge
 	}
 }
 
+// parsePressureData parses the contents of a cgroup v2 *.pressure file, e.g.
+// "some avg10=0.00 avg60=0.00 avg300=0.00 total=0". Total is converted from
+// microseconds to seconds.
+func parsePressureData(content string) ([]PressureMetric, error) {
+	var metrics []PressureMetric
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	for scanner.Scan() {
+		parts := strings.Fields(scanner.Text())
+		if len(parts) < 2 {
+			continue
+		}
+		metric := PressureMetric{Type: parts[0]}
+		for _, field := range parts[1:] {
+			key, raw, ok := strings.Cut(field, "=")
+			if !ok {
+				continue
+			}
+			val, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return nil, fmt.Errorf("invalid pressure value %q: %w", raw, err)
+			}
+			switch key {
+			case "avg10":
+				metric.Avg10 = val
+			case "avg60":
+				metric.Avg60 = val
+			case "avg300":
+				metric.Avg300 = val
+			case "total":
+				metric.Total = val / 1000000.0
+			}
+		}
+		metrics = append(metrics, metric)
+	}
+	return metrics, scanner.Err()
+}
+
+// getPressurev2 reads a PSI file. A missing file (PSI disabled or unsupported
+// by the kernel/controller) is not an error.
+func getPressurev2(path string, logger *slog.Logger) ([]PressureMetric, error) {
+	if !fileExists(path) {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		logger.Error("Error reading pressure file", "path", path, "err", err)
+		return nil, err
+	}
+	metrics, err := parsePressureData(string(data))
+	if err != nil {
+		logger.Error("Error parsing pressure data", "path", path, "err", err)
+		return nil, err
+	}
+	return metrics, nil
+}
+
 func getNamev2(pidPath string, path string, logger *slog.Logger) []string {
 	dirs := strings.Split(pidPath, "/")
 	var names []string
@@ -203,6 +259,18 @@ func (e *Exporter) getMetricsv2(name string, pids []int, opts cgroup2.InitOpts) 
 	if cpus, err := getCPUs(cpusPath, e.logger); err == nil {
 		metric.cpus = len(cpus)
 		metric.cpu_list = strings.Join(cpus, ",")
+	}
+	// PSI metrics; failures are logged and flagged but don't discard other metrics.
+	cgPath := filepath.Join(*CgroupRoot, name)
+	var perr error
+	if metric.cpuPressure, perr = getPressurev2(filepath.Join(cgPath, "cpu.pressure"), e.logger); perr != nil {
+		metric.err = true
+	}
+	if metric.memPressure, perr = getPressurev2(filepath.Join(cgPath, "memory.pressure"), e.logger); perr != nil {
+		metric.err = true
+	}
+	if metric.ioPressure, perr = getPressurev2(filepath.Join(cgPath, "io.pressure"), e.logger); perr != nil {
+		metric.err = true
 	}
 	getInfov2(name, pids, &metric, e.logger)
 	return metric, nil

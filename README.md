@@ -187,3 +187,23 @@ cgroup_scrape_success 1
 cgroup_uid{jobid="223478",username="hpcuser1"} 7.50920098e+08
 cgroup_uid{jobid="223482",username="hpcuser2"} 2.09096162e+08
 ```
+
+### Pressure stall information (PSI)
+
+When the kernel exposes PSI files (`cpu.pressure`, `memory.pressure` and `io.pressure`) for a cgroup, the exporter also reports them. Cgroups without these files, for example when PSI is disabled, simply omit the metrics.
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `cgroup_cpu_pressure_percent` | gauge | `cgroup`, `jobid`, `step`, `task`, `type`, `level` | CPU pressure stall percentage. |
+| `cgroup_memory_pressure_percent` | gauge | `cgroup`, `jobid`, `step`, `task`, `type`, `level` | Memory pressure stall percentage. |
+| `cgroup_io_pressure_percent` | gauge | `cgroup`, `jobid`, `step`, `task`, `type`, `level` | IO pressure stall percentage. |
+| `cgroup_cpu_pressure_seconds_total` | counter | `cgroup`, `jobid`, `step`, `task`, `type` | Cumulative CPU pressure stall time in seconds. |
+| `cgroup_memory_pressure_seconds_total` | counter | `cgroup`, `jobid`, `step`, `task`, `type` | Cumulative memory pressure stall time in seconds. |
+| `cgroup_io_pressure_seconds_total` | counter | `cgroup`, `jobid`, `step`, `task`, `type` | Cumulative IO pressure stall time in seconds. |
+
+The `type` label is `some` (at least one task stalled) or `full` (all non-idle tasks stalled). The `level` label is the averaging window: `avg10`, `avg60` or `avg300` seconds.
+
+```
+cgroup_cpu_pressure_percent{cgroup="/system.slice/slurmstepd.scope/job_223478",jobid="223478",level="avg10",step="",task="",type="some"} 1.25
+cgroup_cpu_pressure_seconds_total{cgroup="/system.slice/slurmstepd.scope/job_223478",jobid="223478",step="",task="",type="some"} 42.5
+```

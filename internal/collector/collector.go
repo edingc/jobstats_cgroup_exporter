@@ -65,6 +65,14 @@ type Exporter struct {
 	info            *prometheus.Desc
 	uid             *prometheus.Desc
 
+	// Pressure stall information (PSI)
+	cpuPressure      *prometheus.Desc
+	memPressure      *prometheus.Desc
+	ioPressure       *prometheus.Desc
+	cpuPressureTotal *prometheus.Desc
+	memPressureTotal *prometheus.Desc
+	ioPressureTotal  *prometheus.Desc
+
 	// Scrape meta
 	scrapeSuccess         *prometheus.Desc
 	scrapeDurationSeconds *prometheus.Desc
@@ -87,6 +95,9 @@ type CgroupMetric struct {
 	memswUsed       float64
 	memswTotal      float64
 	memswFailCount  float64
+	cpuPressure     []PressureMetric
+	memPressure     []PressureMetric
+	ioPressure      []PressureMetric
 	userslice       bool
 	job             bool
 	uid             string
@@ -95,6 +106,16 @@ type CgroupMetric struct {
 	step            string
 	task            string
 	err             bool
+}
+
+// PressureMetric holds one line ("some" or "full") of a PSI pressure file.
+// Total is converted from microseconds to seconds.
+type PressureMetric struct {
+	Type   string
+	Avg10  float64
+	Avg60  float64
+	Avg300 float64
+	Total  float64
 }
 
 func NewCgroupV2Collector(paths []string, logger *slog.Logger) Collector {
@@ -109,25 +130,33 @@ func NewExporter(paths []string, logger *slog.Logger) *Exporter {
 	}
 
 	cgroupLabels := []string{"cgroup", "jobid", "step", "task"}
+	psiLabels := append(append([]string{}, cgroupLabels...), "type", "level")
+	psiTotalLabels := append(append([]string{}, cgroupLabels...), "type")
 
 	return &Exporter{
-		paths:           paths,
-		uid:             label("", "uid", "Uid number of user running this job", "jobid", "username"),
-		cpuUser:         label("cpu", "user_seconds", "Cumalitive CPU user seconds for cgroup", cgroupLabels...),
-		cpuSystem:       label("cpu", "system_seconds", "Cumalitive CPU system seconds for cgroup", cgroupLabels...),
-		cpuTotal:        label("cpu", "total_seconds", "Cumalitive CPU total seconds for cgroup", cgroupLabels...),
-		cpus:            label("", "cpus", "Number of CPUs in the cgroup", cgroupLabels...),
-		cpuInfo:         label("", "cpu_info", "Information about the cgroup CPUs", "cgroup", "cpus", "jobid"),
-		memoryRSS:       label("memory", "rss_bytes", "Memory RSS used in bytes", cgroupLabels...),
-		memoryCache:     label("memory", "cache_bytes", "Memory cache used in bytes", cgroupLabels...),
-		memoryUsed:      label("memory", "used_bytes", "Memory used in bytes", cgroupLabels...),
-		memoryTotal:     label("memory", "total_bytes", "Memory total given to cgroup in bytes", cgroupLabels...),
-		memoryFailCount: label("memory", "fail_count", "Memory fail count", cgroupLabels...),
-		memswUsed:       label("memsw", "used_bytes", "Swap used in bytes", cgroupLabels...),
-		memswTotal:      label("memsw", "total_bytes", "Swap total given to cgroup in bytes", cgroupLabels...),
-		memswFailCount:  label("memsw", "fail_count", "Swap fail count", cgroupLabels...),
-		info:            label("", "info", "User slice information", "cgroup", "username", "uid", "jobid"),
-		collectError:    label("exporter", "collect_error", "Indicates collection error, 0=no error, 1=error", "cgroup"),
+		paths:            paths,
+		uid:              label("", "uid", "Uid number of user running this job", "jobid", "username"),
+		cpuUser:          label("cpu", "user_seconds", "Cumalitive CPU user seconds for cgroup", cgroupLabels...),
+		cpuSystem:        label("cpu", "system_seconds", "Cumalitive CPU system seconds for cgroup", cgroupLabels...),
+		cpuTotal:         label("cpu", "total_seconds", "Cumalitive CPU total seconds for cgroup", cgroupLabels...),
+		cpus:             label("", "cpus", "Number of CPUs in the cgroup", cgroupLabels...),
+		cpuInfo:          label("", "cpu_info", "Information about the cgroup CPUs", "cgroup", "cpus", "jobid"),
+		memoryRSS:        label("memory", "rss_bytes", "Memory RSS used in bytes", cgroupLabels...),
+		memoryCache:      label("memory", "cache_bytes", "Memory cache used in bytes", cgroupLabels...),
+		memoryUsed:       label("memory", "used_bytes", "Memory used in bytes", cgroupLabels...),
+		memoryTotal:      label("memory", "total_bytes", "Memory total given to cgroup in bytes", cgroupLabels...),
+		memoryFailCount:  label("memory", "fail_count", "Memory fail count", cgroupLabels...),
+		memswUsed:        label("memsw", "used_bytes", "Swap used in bytes", cgroupLabels...),
+		memswTotal:       label("memsw", "total_bytes", "Swap total given to cgroup in bytes", cgroupLabels...),
+		memswFailCount:   label("memsw", "fail_count", "Swap fail count", cgroupLabels...),
+		cpuPressure:      label("cpu", "pressure_percent", "CPU pressure stall percentage (PSI)", psiLabels...),
+		memPressure:      label("memory", "pressure_percent", "Memory pressure stall percentage (PSI)", psiLabels...),
+		ioPressure:       label("io", "pressure_percent", "IO pressure stall percentage (PSI)", psiLabels...),
+		cpuPressureTotal: label("cpu", "pressure_seconds_total", "CPU pressure stall total time in seconds (PSI)", psiTotalLabels...),
+		memPressureTotal: label("memory", "pressure_seconds_total", "Memory pressure stall total time in seconds (PSI)", psiTotalLabels...),
+		ioPressureTotal:  label("io", "pressure_seconds_total", "IO pressure stall total time in seconds (PSI)", psiTotalLabels...),
+		info:             label("", "info", "User slice information", "cgroup", "username", "uid", "jobid"),
+		collectError:     label("exporter", "collect_error", "Indicates collection error, 0=no error, 1=error", "cgroup"),
 
 		scrapeSuccess:         label("scrape", "success", "Whether the last cgroup scrape succeeded (1=success, 0=failure)"),
 		scrapeDurationSeconds: label("scrape", "duration_seconds", "Duration of the cgroup scrape in seconds"),
@@ -151,6 +180,12 @@ func (e *Exporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- e.memswUsed
 	ch <- e.memswTotal
 	ch <- e.memswFailCount
+	ch <- e.cpuPressure
+	ch <- e.memPressure
+	ch <- e.ioPressure
+	ch <- e.cpuPressureTotal
+	ch <- e.memPressureTotal
+	ch <- e.ioPressureTotal
 	ch <- e.info
 	ch <- e.collectError
 	ch <- e.scrapeSuccess
@@ -215,6 +250,18 @@ func (e *Exporter) emitMetrics(ch chan<- prometheus.Metric, metrics []CgroupMetr
 		ch <- prometheus.MustNewConstMetric(e.memswUsed, prometheus.GaugeValue, m.memswUsed, m.name, m.jobid, m.step, m.task)
 		ch <- prometheus.MustNewConstMetric(e.memswTotal, prometheus.GaugeValue, m.memswTotal, m.name, m.jobid, m.step, m.task)
 
+		e.emitPressure(ch, e.cpuPressure, e.cpuPressureTotal, m, m.cpuPressure)
+		e.emitPressure(ch, e.memPressure, e.memPressureTotal, m, m.memPressure)
+		e.emitPressure(ch, e.ioPressure, e.ioPressureTotal, m, m.ioPressure)
+	}
+}
+
+func (e *Exporter) emitPressure(ch chan<- prometheus.Metric, avgDesc, totalDesc *prometheus.Desc, m CgroupMetric, pressure []PressureMetric) {
+	for _, p := range pressure {
+		for level, v := range map[string]float64{"avg10": p.Avg10, "avg60": p.Avg60, "avg300": p.Avg300} {
+			ch <- prometheus.MustNewConstMetric(avgDesc, prometheus.GaugeValue, v, m.name, m.jobid, m.step, m.task, p.Type, level)
+		}
+		ch <- prometheus.MustNewConstMetric(totalDesc, prometheus.CounterValue, p.Total, m.name, m.jobid, m.step, m.task, p.Type)
 	}
 }
 

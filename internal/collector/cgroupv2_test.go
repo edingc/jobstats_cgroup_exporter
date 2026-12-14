@@ -188,3 +188,20 @@ func TestSliceContains(t *testing.T) {
 		t.Error("expected sliceContains to find 3")
 	}
 }
+
+func TestParsePressureData(t *testing.T) {
+	got, err := parsePressureData("some avg10=1.50 avg60=2.00 avg300=3.25 total=2500000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PressureMetric{
+		{Type: "some", Avg10: 1.5, Avg60: 2, Avg300: 3.25, Total: 2.5},
+		{Type: "full"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if _, err := parsePressureData("some avg10=abc"); err == nil {
+		t.Error("expected error for invalid value")
+	}
+}
