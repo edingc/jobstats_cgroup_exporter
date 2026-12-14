@@ -1,3 +1,17 @@
+## v1.1.0 / 2026-12-14
+
+* Added cgroup v2 pressure stall information (PSI) metrics for CPU, memory and
+  IO: `cgroup_{cpu,memory,io}_pressure_percent` and
+  `cgroup_{cpu,memory,io}_pressure_seconds_total`. Adapted from
+  treydock/cgroup_exporter#54.
+* Fixed the Slurm job uid being reported as `0` for jobs with an SSH session
+  adopted by `pam_slurm_adopt`. The first non-root process is now preferred
+  when determining the job's uid. Adapted from treydock/cgroup_exporter#55.
+* Fixed `cgroup_cpu_user_seconds`, `cgroup_cpu_system_seconds` and
+  `cgroup_cpu_total_seconds` being exposed as gauges; they are now counters. Adapted from treydock/cgroup_exporter#54.
+* Updated to Go 1.26 and updated all Go module dependencies.
+* Updated `actions/setup-go` to v7 in the GitHub Actions workflows.
+
 ## v1.0.0 / 2026-07-24
 
 * Restructured the project into a standard Go layout (`cmd/jobstats_cgroup_exporter`
