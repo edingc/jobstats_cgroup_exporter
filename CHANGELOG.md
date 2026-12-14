@@ -8,7 +8,7 @@
   adopted by `pam_slurm_adopt`. The first non-root process is now preferred
   when determining the job's uid. Adapted from treydock/cgroup_exporter#55.
 * Fixed `cgroup_cpu_user_seconds`, `cgroup_cpu_system_seconds` and
-  `cgroup_cpu_total_seconds` being exposed as gauges; they are now counters. Adapted from treydock/cgroup_exporter#54.
+  `cgroup_cpu_total_seconds` being exposed as gauges; they are now counters. Adapted from treydock/cgroup_exporter#52.
 * Updated to Go 1.26 and updated all Go module dependencies.
 * Updated `actions/setup-go` to v7 in the GitHub Actions workflows.
 

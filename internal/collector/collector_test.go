@@ -57,7 +57,7 @@ func TestEmitMetrics_JobLevel(t *testing.T) {
 # TYPE cgroup_cpu_info gauge
 cgroup_cpu_info{cgroup="/system.slice/slurmstepd.scope/job_123",cpus="0-3",jobid="123"} 1
 # HELP cgroup_cpu_user_seconds Cumalitive CPU user seconds for cgroup
-# TYPE cgroup_cpu_user_seconds gauge
+# TYPE cgroup_cpu_user_seconds counter
 cgroup_cpu_user_seconds{cgroup="/system.slice/slurmstepd.scope/job_123",jobid="123",step="",task=""} 1.5
 # HELP cgroup_info User slice information
 # TYPE cgroup_info gauge
